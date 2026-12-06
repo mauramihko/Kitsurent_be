@@ -1,0 +1,123 @@
+import { Request, Response } from 'express';
+import pool from '../config/db';
+import { uploadToCloudinary } from '../middleware/uploadMiddleware';
+
+// 1. Mengambil semua data kostum
+export const getAllCostumes = async (req: Request, res: Response) => {
+    try {
+        const result = await pool.query('SELECT * FROM costumes ORDER BY id DESC');
+        res.status(200).json({
+            success: true,
+            message: 'Berhasil mengambil data kostum',
+            data: result.rows,
+        });
+    } catch (error) {
+        console.error('Error saat mengambil kostum:', error);
+        res.status(500).json({ success: false, message: 'Terjadi kesalahan pada server' });
+    }
+};
+
+// 2. Mengambil detail kostum berdasarkan ID
+export const getCostumeById = async (req: Request, res: Response) => {
+    const { id } = req.params;
+    try {
+        const result = await pool.query('SELECT * FROM costumes WHERE id = $1', [id]);
+        if (result.rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'Kostum tidak ditemukan' });
+        }
+        res.status(200).json({
+            success: true,
+            message: 'Berhasil mengambil detail kostum',
+            data: result.rows[0],
+        });
+    } catch (error) {
+        console.error('Error saat mengambil detail kostum:', error);
+        res.status(500).json({ success: false, message: 'Terjadi kesalahan pada server' });
+    }
+};
+
+// 3. Menambahkan kostum baru + Upload Gambar ke Cloudinary
+export const createCostume = async (req: Request, res: Response) => {
+    const { name, category, price_per_day, stock } = req.body;
+
+    try {
+        let imageUrl = null;
+        
+        // Jika ada file gambar yang dikirim dari Flutter/Postman (lewat middleware upload.single)
+        if (req.file) {
+            imageUrl = await uploadToCloudinary(req.file.buffer, 'costumes');
+        }
+
+        const query = `
+            INSERT INTO costumes (name, category, price_per_day, stock, image_url) 
+            VALUES ($1, $2, $3, $4, $5) 
+            RETURNING *;
+        `;
+        const values = [name, category, price_per_day, stock || 1, imageUrl];
+        const newCostume = await pool.query(query, values);
+
+        res.status(201).json({
+            success: true,
+            message: 'Kostum baru berhasil ditambahkan!',
+            data: newCostume.rows[0],
+        });
+    } catch (error) {
+        console.error('Error saat menambah kostum:', error);
+        res.status(500).json({ success: false, message: 'Gagal menambahkan kostum' });
+    }
+};
+
+// 4. Memperbarui data kostum + Update Gambar (jika ada file baru yang di-upload)
+export const updateCostume = async (req: Request, res: Response) => {
+    const { id } = req.params;
+    const { name, category, price_per_day, stock, old_image_url } = req.body;
+
+    try {
+        let imageUrl = old_image_url; // Default pakai gambar lama
+        
+        // Jika user mengunggah foto baru saat update
+        if (req.file) {
+            imageUrl = await uploadToCloudinary(req.file.buffer, 'costumes');
+        }
+
+        const query = `
+            UPDATE costumes 
+            SET name = $1, category = $2, price_per_day = $3, stock = $4, image_url = $5 
+            WHERE id = $6 
+            RETURNING *;
+        `;
+        const values = [name, category, price_per_day, stock, imageUrl, id];
+        const updated = await pool.query(query, values);
+
+        if (updated.rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'Kostum tidak ditemukan' });
+        }
+
+        res.status(200).json({
+            success: true,
+            message: 'Data kostum berhasil diperbarui',
+            data: updated.rows[0],
+        });
+    } catch (error) {
+        console.error('Error saat update kostum:', error);
+        res.status(500).json({ success: false, message: 'Gagal memperbarui kostum' });
+    }
+};
+
+// 5. Menghapus kostum (Admin)
+export const deleteCostume = async (req: Request, res: Response) => {
+    const { id } = req.params;
+    try {
+        const deleted = await pool.query('DELETE FROM costumes WHERE id = $1 RETURNING *', [id]);
+        if (deleted.rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'Kostum tidak ditemukan' });
+        }
+        res.status(200).json({
+            success: true,
+            message: 'Kostum berhasil dihapus',
+        });
+    } catch (error) {
+        console.error('Error saat menghapus kostum:', error);
+        res.status(500).json({ success: false, message: 'Gagal menghapus kostum' });
+    }
+};
