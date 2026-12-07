@@ -36,30 +36,42 @@ export const getCostumeById = async (req: Request, res: Response) => {
     }
 };
 
-// 3. Menambahkan kostum baru + Upload Gambar ke Cloudinary
+// 3. Menambahkan kostum baru (Mendukung Bulk Insert dari Thunder Client & Single Upload)
 export const createCostume = async (req: Request, res: Response) => {
-    const { name, category, price_per_day, stock } = req.body;
-
     try {
-        let imageUrl = null;
-        
-        // Jika ada file gambar yang dikirim dari Flutter/Postman (lewat middleware upload.single)
-        if (req.file) {
-            imageUrl = await uploadToCloudinary(req.file.buffer, 'costumes');
-        }
+        // Mendukung kiriman array costumes atau objek tunggal
+        const costumesData = req.body.costumes || [req.body];
+        const insertedCostumes = [];
 
-        const query = `
-            INSERT INTO costumes (name, category, price_per_day, stock, image_url) 
-            VALUES ($1, $2, $3, $4, $5) 
-            RETURNING *;
-        `;
-        const values = [name, category, price_per_day, stock || 1, imageUrl];
-        const newCostume = await pool.query(query, values);
+        for (const item of costumesData) {
+            const { name, category, desc, price, image } = item;
+
+            if (!name) {
+                return res.status(400).json({ success: false, message: 'Nama kostum tidak boleh kosong!' });
+            }
+
+            let imageUrl = image || null;
+            
+            // Jika ada file gambar yang dikirim lewat form-data / multer
+            if (req.file) {
+                imageUrl = await uploadToCloudinary(req.file.buffer, 'costumes');
+            }
+
+            const query = `
+                INSERT INTO costumes (name, category, description, price_per_day, image_url) 
+                VALUES ($1, $2, $3, $4, $5) 
+                RETURNING *;
+            `;
+            
+            const values = [name, category, desc, price, imageUrl];
+            const newCostume = await pool.query(query, values);
+            insertedCostumes.push(newCostume.rows[0]);
+        }
 
         res.status(201).json({
             success: true,
-            message: 'Kostum baru berhasil ditambahkan!',
-            data: newCostume.rows[0],
+            message: 'Data kostum berhasil ditambahkan!',
+            data: insertedCostumes,
         });
     } catch (error) {
         console.error('Error saat menambah kostum:', error);
@@ -67,15 +79,14 @@ export const createCostume = async (req: Request, res: Response) => {
     }
 };
 
-// 4. Memperbarui data kostum + Update Gambar (jika ada file baru yang di-upload)
+// 4. Memperbarui data kostum
 export const updateCostume = async (req: Request, res: Response) => {
     const { id } = req.params;
     const { name, category, price_per_day, stock, old_image_url } = req.body;
 
     try {
-        let imageUrl = old_image_url; // Default pakai gambar lama
+        let imageUrl = old_image_url;
         
-        // Jika user mengunggah foto baru saat update
         if (req.file) {
             imageUrl = await uploadToCloudinary(req.file.buffer, 'costumes');
         }
@@ -86,7 +97,7 @@ export const updateCostume = async (req: Request, res: Response) => {
             WHERE id = $6 
             RETURNING *;
         `;
-        const values = [name, category, price_per_day, stock, imageUrl, id];
+        const values = [name, category, price_per_day, stock || 1, imageUrl, id];
         const updated = await pool.query(query, values);
 
         if (updated.rows.length === 0) {
